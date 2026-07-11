@@ -1,4 +1,4 @@
-// console.log("Hello Mygit");
+#!/usr/bin/env node
 
 import { cmdInit } from "./commands/init.js";
 import { cmdAdd } from "./commands/add.js";

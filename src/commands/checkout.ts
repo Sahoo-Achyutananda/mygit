@@ -1,7 +1,6 @@
 import * as fs from "fs";
 import { Repository } from "../repo.js";
 import { parseCommit } from "../objects.js";
-import { parse } from "path";
 
 export function cmdCheckout(args: string[]){
     const branch = args[0];
@@ -29,7 +28,6 @@ export function cmdCheckout(args: string[]){
     repo.restoreTree(targetCommit.tree, repo.root);
 
     // 3. rebuild the index from scratch for the new branch
-    repo.index.load();
     const newFiles = repo.treeToEntries(targetCommit.tree, "");
     for(const [filePath, hash] of newFiles){
         repo.index.stage(filePath, hash);

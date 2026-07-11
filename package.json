@@ -1,12 +1,17 @@
 {
   "name": "mygit",
+  "bin": {
+    "mygit": "./dist/src/main.js"
+  },
   "version": "1.0.0",
   "type":"module",
   "description": "A git like version control system. A personal project done during the summer of 2026.",
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "run": "node ./dist/main.js"
+    "run": "node ./dist/src/main.js",
+    "build" : "tsc",
+    "mygit" : "tsx src/main.ts"
   },
   "repository": {
     "type": "git",
