@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { Repository } from "./repo.js";
 import type { GitObject } from "./objects.js";
+import type { PushRequest, PushResponse, PullRequest, PullResponse } from "./types.js";
 
 const PORT = 3000;
 
@@ -44,21 +45,38 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    if (req.method === "POST" && url.pathname == "/push") {
-        const body = JSON.parse(await readBody(req)) as {
-            ref: string;
-            old: string;
-            new: string;
-            objects: { type: string; data: string }[];
-        }
+    if(req.method === "POST" && url.pathname === "/pull"){
+        const body = JSON.parse(await readBody(req)) as PullRequest;
 
-        const current = repo.refs.readBranch(body.ref) ?? "";
-        if (current !== body.old) {
-            json(res, { ok: false, error: "non-fast-forward : fetch first" }, 409);
+        const tip = repo.refs.readBranch(body.ref);
+        if(!tip){
+            json(res, { objects: [] } satisfies PullResponse);
             return;
         }
 
-        // writing all incoming objects to the store
+        const stop = new Set(body.have);
+        const hashes = repo.reachable(tip, stop);
+
+        const response: PullResponse = {
+            objects: [...hashes].map(hash => {
+                const obj = repo.store.read(hash);
+                return { hash, type: obj.type, data: obj.data.toString("base64") };
+            }),
+        };
+
+        json(res, response);
+        return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/push") {
+        const body = JSON.parse(await readBody(req)) as PushRequest;
+
+        const current = repo.refs.readBranch(body.ref) ?? "";
+        if (current !== body.old) {
+            json(res, { ok: false, error: "non-fast-forward : fetch first" } satisfies PushResponse, 409);
+            return;
+        }
+
         for (const raw of body.objects) {
             const obj: GitObject = {
                 type: raw.type as "blob" | "tree" | "commit",
@@ -67,11 +85,12 @@ const server = http.createServer(async (req, res) => {
             repo.store.write(obj);
         }
 
-        //advance the branch ref
         repo.refs.writeBranch(body.ref, body.new);
-        json(res, { ok: true });
+        json(res, { ok: true } satisfies PushResponse);
         return;
     }
+
+    json(res, { error: "not found" }, 404);
 
 });
 

@@ -1,22 +1,32 @@
 #!/usr/bin/env node
 
-import { cmdInit } from "./commands/init.js";
-import { cmdAdd } from "./commands/add.js";
-import { cmdCommit } from "./commands/commit.js";
-import { cmdLog } from "./commands/log.js";
+import { cmdInit }     from "./commands/init.js";
+import { cmdAdd }      from "./commands/add.js";
+import { cmdCommit }   from "./commands/commit.js";
+import { cmdLog }      from "./commands/log.js";
 import { cmdStatus }   from "./commands/status.js";
 import { cmdBranch }   from "./commands/branch.js";
-import { cmdCheckout } from "./commands/checkout.js"
+import { cmdCheckout } from "./commands/checkout.js";
+import { cmdPush }     from "./commands/push.js";
+import { cmdPull }     from "./commands/pull.js";
+import { cmdClone }    from "./commands/clone.js";
 
 const [,, command, ...args] = process.argv;
 
-switch(command){
-    case "init": cmdInit(args); break;
-    case "add": cmdAdd(args); break;
-    case "commit": cmdCommit(args); break;
-    case "log": cmdLog(); break;
-    case "status": cmdStatus();  break;
-    case "branch": cmdBranch(args); break;
-    case "checkout": cmdCheckout(args); break;
-    default: console.log(`unknown command: ${command}`);
+async function main(){
+    switch(command){
+        case "init":     cmdInit(args);        break;
+        case "add":      cmdAdd(args);         break;
+        case "commit":   cmdCommit(args);      break;
+        case "log":      cmdLog();             break;
+        case "status":   cmdStatus();          break;
+        case "branch":   cmdBranch(args);      break;
+        case "checkout": cmdCheckout(args);    break;
+        case "push":     await cmdPush(args);  break;
+        case "pull":     await cmdPull(args);  break;
+        case "clone":    await cmdClone(args); break;
+        default: console.log(`unknown command: ${command}`);
+    }
 }
+
+main().catch(console.error);

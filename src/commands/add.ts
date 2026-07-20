@@ -1,19 +1,42 @@
 import * as fs from "fs";
+import * as path from "path";
 import { Repository } from "../repo.js";
 import { makeBlob } from "../objects.js";
+
+function expandPaths(inputPath : string) : string[] {
+    const stat = fs.statSync(inputPath);
+
+    if(stat.isFile()) return [inputPath];
+
+    const results : string[] = [];
+
+    for(const dir of fs.readdirSync(inputPath, { withFileTypes: true })){
+        if(dir.name === ".mygit") continue;
+        const fullPath = path.join(inputPath, dir.name);
+        results.push(...expandPaths(fullPath));
+    }
+
+    return results;
+}
 
 export function cmdAdd(args : string[]){
     const repo = Repository.open();
 
     repo.index.load();
 
-    for(const filePath of args){
-        const content = fs.readFileSync(filePath);
-        const blob = makeBlob(content);
-        const hash = repo.store.write(blob);
+    for(const arg of args){
+        const resolvedPaths = expandPaths(arg);
 
-        repo.index.stage(filePath, hash);
-        console.log(`staged: ${filePath}`);
+        for(const filePath of resolvedPaths){
+            const content = fs.readFileSync(filePath);
+            const blob = makeBlob(content);
+            const hash = repo.store.write(blob);
+
+            const normalized = filePath.split(path.sep).join("/");
+
+            repo.index.stage(normalized, hash);
+            console.log(`staged: ${normalized}`);
+        }
     }
 
     repo.index.save();
