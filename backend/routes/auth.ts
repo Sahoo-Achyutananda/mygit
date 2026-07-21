@@ -5,7 +5,7 @@ import { z } from "zod";
 import { prisma } from "../db.js";
 
 const router = Router();
-const JWT_SECRET = process.env.JWT_SECRET;
+const JWT_SECRET = process.env.JWT_SECRET ?? "dev-secret";
 
 // here z it's a schema validation tool. 
 // You use it to define the shape and rules of data coming from a request body.
@@ -49,8 +49,7 @@ router.post("/register", async (req, res) => {
         res.status(201).json({ id: user.id, username: user.username });
     }catch(e : any){
         if(e.code === "P2002"){ // P2002 is a Prisma error code for a unique constraint violation.
-            res.status(409)
-            res.json({ error: "username or email already exists" });
+            res.status(409).json({ error: "username or email already exists" });
             return;
         }
         throw e;

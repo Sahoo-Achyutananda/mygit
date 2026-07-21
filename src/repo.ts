@@ -45,7 +45,6 @@ export class Repository{
         }
     }
 
-    // add inside the Repository class
     private buildTree(entries: Map<string, string>, prefix: string): string {
         const treeEntries = [];
         const subdirs = new Map<string, Map<string, string>>();
@@ -65,7 +64,7 @@ export class Repository{
             }
         }
 
-        // recurse into each subdirectory → get its tree hash
+        // recurse into each subdirectory -> get its tree hash
         for(const [subdir, subEntries] of subdirs){
             const subHash = this.buildTree(subEntries, prefix + subdir + "/");
             treeEntries.push({ mode: "040000", name: subdir, hash: subHash });
