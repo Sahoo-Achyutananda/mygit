@@ -11,7 +11,8 @@
     "test": "echo \"Error: no test specified\" && exit 1",
     "run": "node ./dist/src/main.js",
     "build": "tsc",
-    "mygit": "tsx src/main.ts"
+    "mygit": "tsx src/main.ts",
+    "start": "npx prisma migrate deploy --schema=backend/prisma/schema.prisma && npx tsx backend/index.ts"
   },
   "repository": {
     "type": "git",

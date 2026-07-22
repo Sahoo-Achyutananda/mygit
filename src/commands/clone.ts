@@ -7,7 +7,7 @@ export async function cmdClone(args : string[]) : Promise<void>{
     const remote = args[0];
     const target = args[1] ?? "cloned-repo";
 
-    if(!remote) throw new Error("usage: mygit clone <url> <dir>");
+    if(!remote) throw new Error("usage: mygit clone <http://host/git/owner/repo> <dir>");
 
     // 1. init a fresh empty repo at the target directory
     Repository.init(target);
@@ -32,5 +32,8 @@ export async function cmdClone(args : string[]) : Promise<void>{
     repo.index.save();
 
     repo.refs.setHeadBranch("main");
+
+    // 5. save origin so push/pull work with no args after clone
+    repo.refs.writeRemote("origin", remote);
     console.log(`cloned into ${path.resolve(target)}`);
 }

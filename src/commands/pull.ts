@@ -4,10 +4,13 @@ import type { GitObject } from "../objects.js";
 import type { PullRequest, PullResponse } from "../types.js";
 
 export async function cmdPull(args : string[]) : Promise<void>{
-    const remote = args[0] ?? "http://localhost:3000";
-    const branch = args[1] ?? "main";
-
     const repo = Repository.open();
+
+    // use saved origin if no URL passed
+    const remote = args[0] ?? repo.refs.readRemote("origin");
+    if(!remote) throw new Error("no remote — run: mygit pull <url>");
+
+    const branch = args[1] ?? repo.refs.headBranch() ?? "main";
 
     // 1. tell server what we already have so it skips those objects
     const localTip = repo.refs.headCommit();
@@ -33,6 +36,7 @@ export async function cmdPull(args : string[]) : Promise<void>{
     const remoteTip = await httpRequest(`${remote}/refs?name=${branch}`, "GET");
     if(remoteTip){
         repo.refs.writeBranch(branch, remoteTip);
+        repo.refs.writeRemote("origin", remote);
         console.log(`pulled ${branch} ← ${remote} (${remoteTip.slice(0, 7)})`);
     }else{
         console.log("nothing to pull");

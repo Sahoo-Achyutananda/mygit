@@ -3,9 +3,12 @@ import { httpRequest } from "../http.js";
 import type { PushRequest, PushResponse } from "../types.js";
 
 export async function cmdPush(args : string[]) : Promise<void>{
-    const remote = args[0] ?? "http://localhost:3000";
-
     const repo = Repository.open();
+
+    // use saved origin if no URL passed
+    const remote = args[0] ?? repo.refs.readRemote("origin");
+    if(!remote) throw new Error("no remote — run: mygit push <url>");
+
     const branch = args[1] ?? repo.refs.headBranch() ?? "main";
 
     const localTip = repo.refs.headCommit();
@@ -35,5 +38,8 @@ export async function cmdPush(args : string[]) : Promise<void>{
     ) as PushResponse;
 
     if(!result.ok) throw new Error(`push rejected: ${result.error}`);
+
+    // 5. save remote URL so next push needs no args
+    repo.refs.writeRemote("origin", remote);
     console.log(`pushed ${branch} → ${remote}`);
 }

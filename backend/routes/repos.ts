@@ -2,7 +2,8 @@ import { Router } from "express";
 import * as path from "path";
 import * as fs from "fs";
 import { prisma } from "../db.js";
-import { authMiddleware, AuthRequest } from "../middleware/auth.js";
+import { authMiddleware } from "../middleware/auth.js";
+import type { AuthRequest } from "../middleware/auth.js";
 import { Repository } from "../../src/repo.js";
 import { parseTree, parseCommit } from "../../src/objects.js";
 

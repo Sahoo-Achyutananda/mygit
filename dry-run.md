@@ -776,3 +776,469 @@ src/utils.ts  → blob cc92d1  (reused)
 ├── f1/a2b3...   commit "initial commit"
 └── e5/d6a7...   commit "update hello"
 ```
+
+---
+
+---
+
+# Backend API Dry Runs
+
+**Setup assumed throughout:**
+```
+Postgres DB: mygit
+repos/ folder on disk at: C:/Users/SAHOO/Desktop/PROJECTS/mygit/repos/
+backend running on: http://localhost:4000
+```
+
+---
+
+## `POST /api/auth/register`
+
+**Request:**
+```
+POST http://localhost:4000/api/auth/register
+Content-Type: application/json
+
+{ "username": "achu", "email": "achu@gmail.com", "password": "secret123" }
+```
+
+**Call chain:**
+```
+app.use(express.json())
+  └─ parses request body → req.body = { username, email, password }
+
+router.post("/register", async (req, res))
+
+─── Zod validation ───
+registerSchema.safeParse(req.body)
+  └─ username: "achu"        → z.string().min(3) → "achu".length = 4 ✓
+  └─ email:    "achu@..."    → z.string().email() → valid format ✓
+  └─ password: "secret123"   → z.string().min(6) → length = 9 ✓
+  └─ returns { success: true, data: { username, email, password } }
+
+─── Hash password ───
+bcrypt.hash("secret123", 10)
+  └─ runs 2^10 = 1024 hashing rounds
+  └─ returns "$2b$10$xyz..."   (60-char string, never the same twice)
+
+─── Save to DB ───
+prisma.user.create({
+  data: {
+    username:     "achu",
+    email:        "achu@gmail.com",
+    passwordHash: "$2b$10$xyz..."
+  }
+})
+  └─ INSERT INTO "User" (username, email, passwordHash) VALUES (...)
+  └─ returns { id: 1, username: "achu", email: "achu@gmail.com", ... }
+
+res.status(201).json({ id: 1, username: "achu" })
+```
+
+**DB after:**
+```
+User table:
+┌────┬──────────┬────────────────────┬───────────────┐
+│ id │ username │ email              │ passwordHash  │
+├────┼──────────┼────────────────────┼───────────────┤
+│  1 │ achu     │ achu@gmail.com     │ $2b$10$xyz... │
+└────┴──────────┴────────────────────┴───────────────┘
+```
+
+**Response:** `201 { "id": 1, "username": "achu" }`
+
+**Error cases:**
+```
+duplicate username/email → Prisma throws { code: "P2002" } → 409 { error: "username or email already exists" }
+password < 6 chars       → Zod fails                       → 400 { error: { fieldErrors: { password: [...] } } }
+```
+
+---
+
+## `POST /api/auth/login`
+
+**Request:**
+```
+POST http://localhost:4000/api/auth/login
+Content-Type: application/json
+
+{ "username": "achu", "password": "secret123" }
+```
+
+**Call chain:**
+```
+loginSchema.safeParse(req.body)
+  └─ username: "achu" ✓
+  └─ password: "secret123" ✓
+
+─── Find user ───
+prisma.user.findUnique({ where: { username: "achu" } })
+  └─ SELECT * FROM "User" WHERE username = 'achu'
+  └─ returns { id: 1, username: "achu", passwordHash: "$2b$10$xyz..." }
+
+─── Verify password ───
+bcrypt.compare("secret123", "$2b$10$xyz...")
+  └─ re-hashes "secret123" with the salt embedded in the hash
+  └─ compares result → true ✓
+
+─── Sign JWT ───
+jwt.sign({ userId: 1 }, "dev-secret", { expiresIn: "7d" })
+  └─ header:  { alg: "HS256", typ: "JWT" }   → base64
+  └─ payload: { userId: 1, iat: 1234, exp: 1234+7days } → base64
+  └─ signature: HMAC-SHA256(header.payload, "dev-secret") → base64
+  └─ returns "eyJhbGciOiJIUzI1NiJ9.eyJ1c2VySWQiOjF9.abc123"
+
+res.json({ token: "eyJhbG..." })
+```
+
+**Response:** `200 { "token": "eyJhbG..." }`
+
+**Error cases:**
+```
+user not found           → bcrypt.compare skipped → 401 { error: "invalid credentials" }
+wrong password           → bcrypt.compare → false → 401 { error: "invalid credentials" }
+```
+
+---
+
+## `POST /api/repos` (create repo)
+
+**Request:**
+```
+POST http://localhost:4000/api/repos
+Authorization: Bearer eyJhbG...
+Content-Type: application/json
+
+{ "name": "myproject" }
+```
+
+**Call chain:**
+```
+─── authMiddleware runs first ───
+header = req.headers.authorization → "Bearer eyJhbG..."
+token  = header.slice(7)           → "eyJhbG..."
+
+jwt.verify("eyJhbG...", "dev-secret")
+  └─ decodes and verifies signature
+  └─ returns { userId: 1, iat: ..., exp: ... }
+
+req.user = { id: 1 }
+next()   → passes to route handler
+
+─── Route handler ───
+req.body.name → "myproject"
+
+prisma.user.findUnique({ where: { id: 1 } })
+  └─ returns { id: 1, username: "achu", ... }
+
+repoPath = path.join(REPOS_ROOT, "achu", "myproject")
+         = "C:/.../mygit/repos/achu/myproject"
+
+─── Save to DB ───
+prisma.repository.create({
+  data: { name: "myproject", ownerId: 1 }
+})
+  └─ INSERT INTO "Repository" (name, ownerId) VALUES ('myproject', 1)
+  └─ returns { id: 1, name: "myproject", ownerId: 1, createdAt: ... }
+
+─── Init on disk ───
+fs.mkdirSync("repos/achu/myproject", { recursive: true })
+Repository.init("repos/achu/myproject")
+  └─ creates repos/achu/myproject/.mygit/
+  └─ writes HEAD, config, objects/, refs/heads/
+
+res.status(201).json({ id: 1, name: "myproject", ownerId: 1, ... })
+```
+
+**Disk after:**
+```
+repos/
+└── achu/
+    └── myproject/
+        └── .mygit/
+            ├── HEAD     → "ref: refs/heads/main\n"
+            ├── config
+            ├── objects/ (empty)
+            └── refs/heads/ (empty)
+```
+
+**DB after:**
+```
+Repository table:
+┌────┬───────────┬─────────┬─────────────────────┐
+│ id │ name      │ ownerId │ createdAt            │
+├────┼───────────┼─────────┼─────────────────────┤
+│  1 │ myproject │ 1       │ 2026-07-21T...       │
+└────┴───────────┴─────────┴─────────────────────┘
+```
+
+---
+
+## `GET /api/repos` (list repos)
+
+**Request:**
+```
+GET http://localhost:4000/api/repos
+Authorization: Bearer eyJhbG...
+```
+
+**Call chain:**
+```
+authMiddleware → jwt.verify → req.user = { id: 1 } → next()
+
+prisma.repository.findMany({ where: { ownerId: 1 } })
+  └─ SELECT * FROM "Repository" WHERE "ownerId" = 1
+  └─ returns [{ id: 1, name: "myproject", ownerId: 1, createdAt: ... }]
+
+res.json([...])
+```
+
+**Response:**
+```json
+[{ "id": 1, "name": "myproject", "ownerId": 1, "createdAt": "..." }]
+```
+
+---
+
+## `GET /api/repos/:owner/:name/root`
+
+**Scenario:** `mygit push` was run after 2 commits. Server repo has objects on disk.
+
+**Request:**
+```
+GET http://localhost:4000/api/repos/achu/myproject/root
+```
+
+**Call chain:**
+```
+req.params → { owner: "achu", name: "myproject" }
+
+repoPath = path.join(REPOS_ROOT, "achu", "myproject")
+         = "repos/achu/myproject"
+
+fs.existsSync("repos/achu/myproject") → true
+
+repo = new Repository("repos/achu/myproject")
+
+repo.refs.headCommit()
+  └─ reads "repos/achu/myproject/.mygit/HEAD"
+       → "ref: refs/heads/main\n"
+  └─ reads "repos/achu/myproject/.mygit/refs/heads/main"
+       → "e5d6a7...\n"
+  └─ returns "e5d6a7..."
+
+commit = parseCommit(repo.store.read("e5d6a7..."))
+  └─ store.read("e5d6a7...")
+       → path = "repos/achu/myproject/.mygit/objects/e5/d6a7..."
+       → fs.readFileSync → compressed Buffer
+       → decompress → "commit 123\0tree c2f3e4...\nauthor...\n\nupdate hello\n"
+  └─ parseCommit → { tree: "c2f3e4...", parent: "f1a2b3...", author: "...", message: "update hello" }
+
+res.json({ commitHash: "e5d6a7...", tree: "c2f3e4..." })
+```
+
+**Response:**
+```json
+{ "commitHash": "e5d6a7...", "tree": "c2f3e4..." }
+```
+
+---
+
+## `GET /api/repos/:owner/:name/tree/:hash`
+
+**Request:**
+```
+GET http://localhost:4000/api/repos/achu/myproject/tree/c2f3e4...
+```
+
+**Call chain:**
+```
+req.params → { owner: "achu", name: "myproject", hash: "c2f3e4..." }
+
+repo = new Repository("repos/achu/myproject")
+
+repo.store.read("c2f3e4...")
+  └─ path = ".mygit/objects/c2/f3e4..."
+  └─ decompress → "tree 89\0100644 README.md\0<20bytes>100644 hello.txt\0<20bytes>040000 src\0<20bytes>"
+
+parseTree(obj)
+  └─ strips "tree 89\0" header
+  └─ reads entries in binary loop:
+       entry 1: mode="100644" name="README.md" hash="d4e5f6..." (hex of 20 bytes)
+       entry 2: mode="100644" name="hello.txt" hash="9bc4d5..."
+       entry 3: mode="040000" name="src"       hash="a7f3c2..."
+  └─ returns [
+       { mode: "100644", name: "README.md", hash: "d4e5f6..." },
+       { mode: "100644", name: "hello.txt", hash: "9bc4d5..." },
+       { mode: "040000", name: "src",       hash: "a7f3c2..." }
+     ]
+
+res.json(entries)
+```
+
+**Response:**
+```json
+[
+  { "mode": "100644", "name": "README.md", "hash": "d4e5f6..." },
+  { "mode": "100644", "name": "hello.txt", "hash": "9bc4d5..." },
+  { "mode": "040000", "name": "src",       "hash": "a7f3c2..." }
+]
+```
+
+`mode: "040000"` → directory (clicking this hash will show src/'s contents)
+`mode: "100644"` → regular file (clicking this hash hits `/blob/:hash`)
+
+---
+
+## `GET /api/repos/:owner/:name/blob/:hash`
+
+**Request:**
+```
+GET http://localhost:4000/api/repos/achu/myproject/blob/9bc4d5...
+```
+
+**Call chain:**
+```
+repo = new Repository("repos/achu/myproject")
+
+repo.store.read("9bc4d5...")
+  └─ decompress → "blob 13\0Hello World!\n"
+  └─ returns { type: "blob", data: Buffer("blob 13\0Hello World!\n") }
+
+res.setHeader("Content-Type", "text/plain")
+res.send(blob.data)
+  └─ sends raw Buffer as response body
+```
+
+**Response:** (plain text)
+```
+blob 13Hello World!
+```
+
+> Note: the header `blob 13\0` is included in `.data` — the frontend will need to strip it to show clean file content. A future improvement is to strip the header in the route before sending.
+
+---
+
+## `GET /api/repos/:owner/:name/commits`
+
+**Request:**
+```
+GET http://localhost:4000/api/repos/achu/myproject/commits
+```
+
+**Call chain:**
+```
+repo = new Repository("repos/achu/myproject")
+
+repo.getLog()
+  └─ hash = repo.refs.headCommit() → "e5d6a7..."
+
+  iteration 1: hash = "e5d6a7..."
+    obj    = store.read("e5d6a7...")
+    commit = parseCommit(obj)
+      └─ { tree: "c2f3e4...", parent: "f1a2b3...", author: "mygit user...", message: "update hello" }
+    log.push({ hash: "e5d6a7...", author: "mygit user...", message: "update hello", parentHash: "f1a2b3..." })
+    hash = "f1a2b3..."
+
+  iteration 2: hash = "f1a2b3..."
+    commit = parseCommit → { tree: "b9e4d1...", parent: undefined, message: "initial commit" }
+    log.push({ hash: "f1a2b3...", ..., message: "initial commit", parentHash: undefined })
+    hash = undefined → loop ends
+
+  returns [
+    { hash: "e5d6a7...", author: "mygit user...", message: "update hello",    parentHash: "f1a2b3..." },
+    { hash: "f1a2b3...", author: "mygit user...", message: "initial commit",  parentHash: undefined   }
+  ]
+
+res.json(log)
+```
+
+**Response:**
+```json
+[
+  { "hash": "e5d6a7...", "author": "mygit user <user@mygit.dev>", "message": "update hello",   "parentHash": "f1a2b3..." },
+  { "hash": "f1a2b3...", "author": "mygit user <user@mygit.dev>", "message": "initial commit", "parentHash": null }
+]
+```
+
+Most recent commit first — newest at top.
+
+---
+
+## `GET /api/repos/:owner/:name/commits/:hash`
+
+**Request:**
+```
+GET http://localhost:4000/api/repos/achu/myproject/commits/e5d6a7...
+```
+
+**Call chain:**
+```
+repo = new Repository("repos/achu/myproject")
+
+repo.store.read("e5d6a7...")
+  └─ reads + decompresses commit object
+
+parseCommit(obj)
+  └─ { tree: "c2f3e4...", parent: "f1a2b3...", author: "mygit user...", message: "update hello" }
+
+res.json({ hash: "e5d6a7...", tree: "c2f3e4...", parent: "f1a2b3...", author: "...", message: "update hello" })
+```
+
+**Response:**
+```json
+{
+  "hash":    "e5d6a7...",
+  "tree":    "c2f3e4...",
+  "parent":  "f1a2b3...",
+  "author":  "mygit user <user@mygit.dev>",
+  "message": "update hello"
+}
+```
+
+---
+
+## Full Frontend Read Flow (how the UI will use these)
+
+```
+User opens repo page for achu/myproject
+
+1. GET /root             → { commitHash: "e5d6a7...", tree: "c2f3e4..." }
+2. GET /tree/c2f3e4...   → [ README.md, hello.txt, src/ ]
+3. user clicks src/
+   GET /tree/a7f3c2...   → [ main.ts, utils.ts ]
+4. user clicks main.ts
+   GET /blob/3fa1b2...   → "console.log('hi')\n"
+5. user clicks Commits tab
+   GET /commits          → [ "update hello", "initial commit" ]
+6. user clicks a commit
+   GET /commits/e5d6a7.. → { tree, parent, author, message }
+```
+
+Each step uses the hash from the previous step's response — the whole read path is hash-linked, no paths or filenames needed after the initial `/root` call.
+
+---
+
+## Auth middleware error flow
+
+```
+Request without token:
+  header = undefined
+  → res.status(401).json({ error: "missing token" })
+  → route handler never runs
+
+Request with expired token:
+  jwt.verify throws TokenExpiredError
+  → catch block
+  → res.status(401).json({ error: "invalid token" })
+
+Request with tampered token:
+  jwt.verify throws JsonWebTokenError (signature mismatch)
+  → catch block
+  → res.status(401).json({ error: "invalid token" })
+
+Request with valid token:
+  jwt.verify → { userId: 1, iat: ..., exp: ... }
+  req.user = { id: 1 }
+  next() → route handler runs
+```

@@ -2,7 +2,6 @@
 
 import * as fs from "fs";
 import * as path from "path";
-import { ref } from "process";
 
 export class Refs{
     private root : string;
@@ -63,5 +62,14 @@ export class Refs{
         const dir = path.join(this.root, "refs", "heads");
         if(!fs.existsSync(dir)) return [];
         return fs.readdirSync(dir);
+    }
+
+    // stores the remote URL at .mygit/remotes/<name>
+    readRemote(name : string = "origin") : string | null{
+        return this.read(`remotes/${name}`);
+    }
+
+    writeRemote(name : string = "origin", url : string) : void{
+        this.write(`remotes/${name}`, url);
     }
 }
