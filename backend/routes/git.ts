@@ -56,8 +56,13 @@ router.post("/:owner/:name/push", async (req, res) => {
     const { owner, name } = req.params;
     const body = req.body as PushRequest;
 
-    const repo = getRepo(owner, name);
-    if(!repo){ res.status(404).json({ ok: false, error: "repo not found" } satisfies PushResponse); return; }
+    // auto-create repo on first push if it doesn't exist yet
+    let repo = getRepo(owner, name);
+    if(!repo){
+        const repoPath = path.join(REPOS_ROOT, owner, name);
+        fs.mkdirSync(repoPath, { recursive: true });
+        repo = Repository.init(repoPath);
+    }
 
     const current = repo.refs.readBranch(body.ref) ?? "";
     if(current !== body.old){

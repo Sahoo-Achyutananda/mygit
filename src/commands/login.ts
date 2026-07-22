@@ -20,7 +20,7 @@ export async function cmdLogin() : Promise<void>{
     const result = JSON.parse(
         await httpRequest(`${server}/api/auth/login`, "POST", { username, password })
     ) as { token ?: string; error ?: string };
-+
+
     if(!result.token){
         console.log(`login failed: ${result.error}`);
         return;

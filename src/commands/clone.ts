@@ -5,7 +5,7 @@ import { cmdPull } from "./pull.js";
 
 export async function cmdClone(args : string[]) : Promise<void>{
     const remote = args[0];
-    const target = args[1] ?? "cloned-repo";
+    const target = args[1] ?? remote!.split("/").pop()!;
 
     if(!remote) throw new Error("usage: mygit clone <http://host/git/owner/repo> <dir>");
 
