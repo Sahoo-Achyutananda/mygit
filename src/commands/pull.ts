@@ -1,29 +1,33 @@
 import { Repository } from "../repo.js";
 import { httpRequest } from "../http.js";
+import { readGlobalConfig } from "../config.js";
 import type { GitObject } from "../objects.js";
 import type { PullRequest, PullResponse } from "../types.js";
 
 export async function cmdPull(args : string[]) : Promise<void>{
     const repo = Repository.open();
+    const cfg  = readGlobalConfig();
 
-    // use saved origin if no URL passed
-    const remote = args[0] ?? repo.refs.readRemote("origin");
-    if(!remote) throw new Error("no remote — run: mygit pull <url>");
+    const remote = args[0]
+        ?? repo.refs.readRemote("origin")
+        ?? (cfg.server && cfg.username
+            ? `${cfg.server}/git/${cfg.username}/${repo.refs.readRemote("repo")}`
+            : null);
 
+    if(!remote) throw new Error("no remote — run: mygit config server <url> && mygit config username <name>");
+
+    const token  = cfg.token;
     const branch = args[1] ?? repo.refs.headBranch() ?? "main";
 
-    // 1. tell server what we already have so it skips those objects
     const localTip = repo.refs.headCommit();
     const have = localTip ? [localTip] : [];
 
     const payload : PullRequest = { ref: branch, have };
 
-    // 2. fetch missing objects from server
     const result = JSON.parse(
-        await httpRequest(`${remote}/pull`, "POST", payload)
+        await httpRequest(`${remote}/pull`, "POST", payload, token)
     ) as PullResponse;
 
-    // 3. write each received object into our local store
     for(const raw of result.objects){
         const obj : GitObject = {
             type: raw.type,
@@ -32,8 +36,7 @@ export async function cmdPull(args : string[]) : Promise<void>{
         repo.store.write(obj);
     }
 
-    // 4. update local branch ref to point at remote tip
-    const remoteTip = await httpRequest(`${remote}/refs?name=${branch}`, "GET");
+    const remoteTip = await httpRequest(`${remote}/refs?name=${branch}`, "GET", undefined, token);
     if(remoteTip){
         repo.refs.writeBranch(branch, remoteTip);
         repo.refs.writeRemote("origin", remote);

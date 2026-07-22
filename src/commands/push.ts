@@ -1,27 +1,32 @@
 import { Repository } from "../repo.js";
 import { httpRequest } from "../http.js";
+import { readGlobalConfig } from "../config.js";
 import type { PushRequest, PushResponse } from "../types.js";
 
 export async function cmdPush(args : string[]) : Promise<void>{
     const repo = Repository.open();
+    const cfg  = readGlobalConfig();
 
-    // use saved origin if no URL passed
-    const remote = args[0] ?? repo.refs.readRemote("origin");
-    if(!remote) throw new Error("no remote — run: mygit push <url>");
+    // URL priority: CLI arg → saved origin → construct from global config
+    const remote = args[0]
+        ?? repo.refs.readRemote("origin")
+        ?? (cfg.server && cfg.username
+            ? `${cfg.server}/git/${cfg.username}/${repo.refs.readRemote("repo")}`
+            : null);
 
+    if(!remote) throw new Error("no remote — run: mygit config server <url> && mygit config username <name>");
+
+    const token  = cfg.token;
     const branch = args[1] ?? repo.refs.headBranch() ?? "main";
 
     const localTip = repo.refs.headCommit();
     if(!localTip) throw new Error("nothing to push - no commits");
 
-    // 1. get what the server currently has on this branch
     const remoteHash = await httpRequest(`${remote}/refs?name=${branch}`, "GET");
     const stop = remoteHash ? new Set([remoteHash]) : new Set<string>();
 
-    // 2. compute objects the server doesn't have yet
     const toSend = repo.reachable(localTip, stop);
 
-    // 3. build the request payload
     const payload : PushRequest = {
         ref: branch,
         old: remoteHash,
@@ -32,14 +37,12 @@ export async function cmdPush(args : string[]) : Promise<void>{
         }),
     };
 
-    // 4. send to server
     const result = JSON.parse(
-        await httpRequest(`${remote}/push`, "POST", payload)
+        await httpRequest(`${remote}/push`, "POST", payload, token)
     ) as PushResponse;
 
     if(!result.ok) throw new Error(`push rejected: ${result.error}`);
 
-    // 5. save remote URL so next push needs no args
     repo.refs.writeRemote("origin", remote);
     console.log(`pushed ${branch} → ${remote}`);
 }

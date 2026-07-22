@@ -10,6 +10,8 @@ import { cmdCheckout } from "./commands/checkout.js";
 import { cmdPush }     from "./commands/push.js";
 import { cmdPull }     from "./commands/pull.js";
 import { cmdClone }    from "./commands/clone.js";
+import { cmdConfig }   from "./commands/config.js";
+import { cmdLogin }    from "./commands/login.js";
 
 const [,, command, ...args] = process.argv;
 
@@ -25,6 +27,8 @@ async function main(){
         case "push":     await cmdPush(args);  break;
         case "pull":     await cmdPull(args);  break;
         case "clone":    await cmdClone(args); break;
+        case "config":   cmdConfig(args);      break;
+        case "login":    await cmdLogin();     break;
         default: console.log(`unknown command: ${command}`);
     }
 }
