@@ -360,6 +360,85 @@ commit e5d6a7  "update hello"
 
 ---
 
+## Commit chain — how all commits are linked
+
+Every commit object stores the hash of the **previous commit** as its `parent` field.
+This makes the commit history a **singly linked list**, where HEAD is the head of the list.
+
+```
+HEAD → refs/heads/main → "e5d6a7..."
+
+e5d6a7  "update hello"      parent → f1a2b3
+f1a2b3  "second commit"     parent → c1b2a3
+c1b2a3  "initial commit"    parent → undefined   ← first commit, no parent
+```
+
+**What a commit object actually contains on disk:**
+
+```
+commit 180\0
+tree   c2f3e4...          ← snapshot of all files at this point in time
+parent f1a2b3...          ← hash of the previous commit (missing on first commit)
+author mygit user <user@mygit.dev>
+                          ← blank line
+update hello              ← commit message
+```
+
+**How `getLog()` traverses the chain:**
+
+```
+hash = headCommit()  →  "e5d6a7..."
+
+while(hash):
+
+  iteration 1:
+    store.read("e5d6a7...")  →  { type:"commit", data: "...parent f1a2b3...\n..." }
+    parseCommit()            →  { message:"update hello", parent:"f1a2b3..." }
+    log.push(...)
+    hash = "f1a2b3..."       ← follow the parent pointer
+
+  iteration 2:
+    store.read("f1a2b3...")  →  { type:"commit", data: "...parent c1b2a3...\n..." }
+    parseCommit()            →  { message:"second commit", parent:"c1b2a3..." }
+    log.push(...)
+    hash = "c1b2a3..."
+
+  iteration 3:
+    store.read("c1b2a3...")  →  { type:"commit", data: "...no parent line...\n..." }
+    parseCommit()            →  { message:"initial commit", parent:undefined }
+    log.push(...)
+    hash = undefined         ← loop ends
+
+returns [
+  { hash:"e5d6a7...", message:"update hello"   },
+  { hash:"f1a2b3...", message:"second commit"  },
+  { hash:"c1b2a3...", message:"initial commit" },
+]
+```
+
+**Visual:**
+
+```
+[HEAD]
+  │
+  ▼
+┌─────────────────────────────┐
+│ commit e5d6a7               │
+│ tree:   c2f3e4...           │
+│ parent: f1a2b3... ──────────┼──────►┌─────────────────────────────┐
+│ msg:    "update hello"      │       │ commit f1a2b3               │
+└─────────────────────────────┘       │ tree:   b9e4d1...           │
+                                      │ parent: c1b2a3... ──────────┼──► ...
+                                      │ msg:    "second commit"     │
+                                      └─────────────────────────────┘
+```
+
+The `parent` field is the only thing connecting commits — there is no array or index.
+To get commit number 100, you must follow 99 parent pointers from HEAD.
+This is why `git log` can be slow on repos with thousands of commits.
+
+---
+
 ## `mygit status`
 
 **Call:** `cmdStatus()`
