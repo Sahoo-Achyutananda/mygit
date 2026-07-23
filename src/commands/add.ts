@@ -13,6 +13,7 @@ function expandPaths(inputPath : string) : string[] {
     for(const dir of fs.readdirSync(inputPath, { withFileTypes: true })){
         if(dir.name === ".mygit") continue;
         const fullPath = path.join(inputPath, dir.name);
+        if(dir.isDirectory() && fs.existsSync(path.join(fullPath, ".mygit"))) continue;
         results.push(...expandPaths(fullPath));
     }
 
