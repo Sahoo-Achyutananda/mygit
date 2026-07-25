@@ -29,11 +29,12 @@ export function cmdAdd(args : string[]){
         const resolvedPaths = expandPaths(arg);
 
         for(const filePath of resolvedPaths){
+            const normalized = filePath.split(path.sep).join("/");
             const content = fs.readFileSync(filePath);
             const blob = makeBlob(content);
             const hash = repo.store.write(blob);
 
-            const normalized = filePath.split(path.sep).join("/");
+            if(repo.index.getHash(normalized) === hash) continue; // already up to date
 
             repo.index.stage(normalized, hash);
             console.log(`staged: ${normalized}`);
