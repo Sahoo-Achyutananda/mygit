@@ -14,6 +14,7 @@ import { cmdConfig }   from "./commands/config.js";
 import { cmdLogin }    from "./commands/login.js";
 import { cmdDiff }     from "./commands/diff.js";
 import { cmdMerge }    from "./commands/merge.js";
+import { cmdUi }       from "./commands/ui.js";
 
 const [,, command, ...args] = process.argv;
 
@@ -33,6 +34,7 @@ async function main(){
         case "login":    await cmdLogin();     break;
         case "diff":     cmdDiff(args);        break;
         case "merge":    cmdMerge(args);       break;
+        case "ui":       await cmdUi();        break;
         default: console.log(`unknown command: ${command}`);
     }
 }
