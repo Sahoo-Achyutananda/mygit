@@ -13,6 +13,7 @@ import { cmdClone }    from "./commands/clone.js";
 import { cmdConfig }   from "./commands/config.js";
 import { cmdLogin }    from "./commands/login.js";
 import { cmdDiff }     from "./commands/diff.js";
+import { cmdMerge }    from "./commands/merge.js";
 
 const [,, command, ...args] = process.argv;
 
@@ -31,6 +32,7 @@ async function main(){
         case "config":   cmdConfig(args);      break;
         case "login":    await cmdLogin();     break;
         case "diff":     cmdDiff(args);        break;
+        case "merge":    cmdMerge(args);       break;
         default: console.log(`unknown command: ${command}`);
     }
 }
