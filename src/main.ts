@@ -14,7 +14,8 @@ import { cmdConfig }   from "./commands/config.js";
 import { cmdLogin }    from "./commands/login.js";
 import { cmdDiff }     from "./commands/diff.js";
 import { cmdMerge }    from "./commands/merge.js";
-import { cmdReset }    from "./commands/reset.js";
+import { cmdReset }      from "./commands/reset.js";
+import { cmdCherryPick } from "./commands/cherrypick.js";
 
 const [,, command, ...args] = process.argv;
 
@@ -34,7 +35,8 @@ async function main(){
         case "login":    await cmdLogin();     break;
         case "diff":     cmdDiff(args);        break;
         case "merge":    cmdMerge(args);       break;
-        case "reset":    cmdReset(args);       break;
+        case "reset":        cmdReset(args);           break;
+        case "cherry-pick":  cmdCherryPick(args);     break;
         default: console.log(`unknown command: ${command}`);
     }
 }
