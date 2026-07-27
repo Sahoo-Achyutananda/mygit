@@ -858,6 +858,327 @@ src/utils.ts  → blob cc92d1  (reused)
 
 ---
 
+## `mygit diff`
+
+**Call:** `cmdDiff([])`  *(working tree vs index — no flags)*
+
+Scenario: `hello.txt` in the index says `"Hello World!\n"`, disk says `"Hello mygit!\n"`.
+
+```
+repo.index.load()
+  └─ indexHash = index.getHash("hello.txt") → "8ab686..."
+
+indexText = store.read("8ab686...").data.toString("utf8")
+  └─ "Hello World!\n"
+
+diskText = fs.readFileSync("hello.txt", "utf8")
+  └─ "Hello mygit!\n"
+
+unifiedDiff("Hello World!\n", "Hello mygit!\n", "hello.txt", "hello.txt")
+
+─── myersForward(a, b) ───
+  a = ["Hello World!"]   b = ["Hello mygit!"]
+  D=0: extend diagonal k=0 → snake matches none → x=0,y=0
+  D=1: k=-1 insert → x=0,y=1  no snake
+       k=+1 delete → x=1,y=0  no snake
+  D=2: k=0 → take max(k-1,k+1) → x=1,y=1  no snake → x≥N,y≥M → done
+  trail = [snapshot@D=0, snapshot@D=1, snapshot@D=2]
+
+─── buildChange (backtrack) ───
+  d=2, x=1,y=1 → prevX=0,y=1 → y>prevY → ADD "Hello mygit!" bLine=1
+  d=1, x=0,y=0 → DEL "Hello World!" aLine=1
+  d=0 → stop (guard)
+
+  changes (reversed) = [
+    { op:"del", line:"Hello World!", aLine:1, bLine:1 },
+    { op:"add", line:"Hello mygit!", aLine:1, bLine:1 },
+  ]
+
+─── unifiedDiff hunk ───
+  aStart=1 aCount=1 bStart=1 bCount=1
+  header: "@@ -1,1 +1,1 @@"
+  output:
+    "--- hello.txt"
+    "+++ hello.txt"
+    "@@ -1,1 +1,1 @@"
+    "-Hello World!"
+    "+Hello mygit!"
+```
+
+**Output:**
+```diff
+--- hello.txt
++++ hello.txt
+@@ -1,1 +1,1 @@
+-Hello World!
++Hello mygit!
+```
+
+---
+
+## `mygit merge feature`
+
+### Case 1 — Fast-forward
+
+Scenario: `feature` is 2 commits ahead of `main`, no divergence.
+
+```
+ourHash   = refs.headCommit()           → "f1a2b3..."  (main)
+theirHash = refs.readBranch("feature")  → "e5d6a7..."  (feature, ahead)
+
+lca = findLCA("f1a2b3...", "e5d6a7...", repo)
+  └─ BFS from e5d6a7 → f1a2b3 found in fromA set → LCA = "f1a2b3..."
+
+lca === ourHash → fast-forward!
+
+refs.writeBranch("main", "e5d6a7...")
+  └─ ".mygit/refs/heads/main" → "e5d6a7...\n"
+
+commit = parseCommit(store.read("e5d6a7..."))
+repo.restoreTree(commit.tree, repo.root)
+  └─ writes feature branch's files to disk
+
+rebuild index from feature tree
+```
+
+**Output:** `Fast-forward → e5d6a7`
+
+---
+
+### Case 2 — 3-way merge (no conflict)
+
+Scenario: `main` edited `shared.txt`, `feature` added `new.txt`. LCA is the common ancestor.
+
+```
+lca      → "abc123..."
+ourHash  → "main-tip..."
+theirHash→ "feat-tip..."
+
+baseFiles  = treeToEntries(lcaCommit.tree,   "")  → { "shared.txt"→"h1" }
+ourFiles   = treeToEntries(ourCommit.tree,   "")  → { "shared.txt"→"h2" }  ← main changed it
+theirFiles = treeToEntries(theirCommit.tree, "")  → { "shared.txt"→"h1", "new.txt"→"h3" }
+
+allPaths = { "shared.txt", "new.txt" }
+
+─── "shared.txt" ───
+  baseH="h1"  ourH="h2"  theirH="h1"
+  ourH === theirH? no
+  ourH === baseH? no     (we changed it)
+  theirH === baseH? yes  → only ours changed → skip (already on disk)
+
+─── "new.txt" ───
+  baseH=null  ourH=null  theirH="h3"
+  deletion cases? no
+  ourH === theirH? no
+  mergeText("", "", content_of_h3)
+    → every line: baseLine==oursLine="" → take theirsLine → no conflict
+  write new.txt to disk
+  stage "new.txt" → "h3"
+
+index.save()
+
+─── merge commit (two parents) ───
+treeHash = repo.writeTree()
+makeMergeCommit(treeHash, ourHash, theirHash, author, email, "Merge branch 'feature'")
+  └─ "tree ...\nparent main-tip...\nparent feat-tip...\nauthor ...\n\nMerge branch 'feature'"
+store.write(commit) → "merged123..."
+refs.writeBranch("main", "merged123...")
+```
+
+**Output:** `Merged 'feature' → merged123`
+
+---
+
+## `mygit reset`
+
+### `--soft HEAD~1`
+
+```
+resolveTarget("HEAD~1", repo)
+  └─ headCommit() → "e5d6a7..."
+  └─ walkBack("e5d6a7...", 1) → parseCommit → parent = "f1a2b3..."
+  └─ returns "f1a2b3..."
+
+refs.writeBranch("main", "f1a2b3...")
+  └─ ".mygit/refs/heads/main" → "f1a2b3...\n"
+
+mode = "soft" → stop here
+  index untouched
+  disk untouched
+  changes from e5d6a7 appear as staged (index still has their hashes)
+```
+
+**Output:** `HEAD is now at f1a2b3 (soft)`
+
+---
+
+### `--mixed HEAD~1` (default)
+
+```
+resolveTarget → "f1a2b3..."
+refs.writeBranch("main", "f1a2b3...")
+
+targetFiles = treeToEntries(f1a2b3.tree, "")
+  └─ Map { "hello.txt"→"8ab686..." }   (old version)
+
+index.load()
+clear all entries from index
+re-populate from targetFiles:
+  index.stage("hello.txt", "8ab686...")
+index.save()
+
+disk untouched → hello.txt still has new content → shows as unstaged
+```
+
+**Output:** `HEAD is now at f1a2b3 (mixed — index reset, working tree untouched)`
+
+---
+
+### `--hard HEAD~2`
+
+```
+resolveTarget("HEAD~2") → walks back 2 parents → "c1b2a3..."
+
+refs.writeBranch("main", "c1b2a3...")
+
+targetFiles = treeToEntries(c1b2a3.tree, "")
+
+─── reset index ───
+clear + repopulate from targetFiles
+
+─── restore disk ───
+repo.restoreTree(c1b2a3.tree, repo.root)
+  └─ writes every file from that commit back to disk
+
+─── remove extra files ───
+cleanDir(repo.root, "")
+  walks disk, any file NOT in targetFiles → fs.unlinkSync(file)
+
+status → clean
+```
+
+**Output:** `HEAD is now at c1b2a3 (hard — index and working tree reset)`
+
+---
+
+## `mygit cherry-pick <hash>`
+
+Scenario: commit `538768f` on `main` fixed a bug in `app.txt`. We're on `feature` and want that fix.
+
+```
+targetHash = "538768f..."
+ourHash    = refs.headCommit()  → "83f752f..."  (feature tip)
+
+targetCommit = parseCommit(store.read("538768f..."))
+  └─ { parent: "83f752f...", tree: "fix-tree...", message: "fix line B" }
+
+baseFiles  = treeToEntries(parentOfTarget.tree, "")  → { "app.txt"→"old-hash" }
+theirFiles = treeToEntries(targetCommit.tree,   "")  → { "app.txt"→"fix-hash" }
+ourFiles   = treeToEntries(ourCommit.tree,      "")  → { "app.txt"→"our-hash" }
+
+─── for "app.txt" ───
+  baseH="old-hash"  ourH="our-hash"  theirH="fix-hash"
+  baseH === theirH? no → this file was touched by the cherry-pick
+
+  mergeText(old-content, our-content, fix-content)
+    line 1: "line A"      → same on all three → take "line A"
+    line 2: base="line B" ours="line B" theirs="line B FIXED"
+            baseLine===oursLine → only theirs changed → take "line B FIXED"
+    line 3: "line C"      → same → take "line C"
+    hasConflict = false
+
+  write merged content to disk
+  stage "app.txt" → new hash
+
+─── create commit ───
+treeHash   = repo.writeTree()
+commitHash = store.write(makeCommit(treeHash, ourHash, author, email, "fix line B"))
+refs.writeBranch("feature", commitHash)
+```
+
+**Output:** `cherry-picked 538768f → bba7c7c  "fix line B"`
+
+---
+
+## `mygit stash save`
+
+Scenario: `app.txt` modified on disk, `new-file.txt` untracked.
+
+```
+repo.index.load()
+headHash  = refs.headCommit() → "83f752f..."
+headFiles = treeToEntries(headCommit.tree, "")
+  └─ Map { "app.txt"→"clean-hash" }
+
+─── walkDir to find dirty files ───
+walkDir(repo.root, ""):
+  "app.txt":
+    diskHash = hashObject(makeBlob(readFileSync("app.txt"))) → "dirty-hash"
+    headHash_= headFiles.get("app.txt")                     → "clean-hash"
+    "dirty-hash" !== "clean-hash" → dirty!
+    store.write(makeBlob(readFileSync("app.txt")))           → "dirty-hash" stored
+    dirty["app.txt"] = "dirty-hash"
+
+  "new-file.txt":
+    headFiles.get("new-file.txt") → undefined → dirty!
+    store.write(...)              → "new-hash" stored
+    dirty["new-file.txt"] = "new-hash"
+
+─── save stash entry ───
+entries = []
+entries.unshift({ message: "WIP on feature", branch: "feature", files: { "app.txt":"dirty-hash", "new-file.txt":"new-hash" } })
+fs.writeFileSync(".mygit/stash", JSON.stringify(entries))
+
+─── restore HEAD state ───
+repo.restoreTree(headCommit.tree, repo.root)
+  └─ writes clean app.txt back to disk
+
+fs.unlinkSync("new-file.txt")   ← was newly added, not in HEAD
+
+reset index to headFiles
+index.save()
+```
+
+**Disk after:**
+```
+.mygit/stash → [{ message, branch, files: { app.txt: "dirty-hash", new-file.txt: "new-hash" } }]
+.mygit/objects/ → both "dirty-hash" and "new-hash" blobs stored
+working tree → clean (app.txt restored, new-file.txt gone)
+```
+
+---
+
+## `mygit stash pop`
+
+```
+entries = JSON.parse(fs.readFileSync(".mygit/stash"))
+  └─ [{ message:"WIP on feature", files:{ "app.txt":"dirty-hash", "new-file.txt":"new-hash" } }]
+
+top = entries[0]
+
+repo.index.load()
+
+─── restore each stashed file ───
+"app.txt" → hash="dirty-hash"
+  content = store.read("dirty-hash").data
+  fs.writeFileSync("app.txt", content)       ← dirty version back on disk
+  index.stage("app.txt", "dirty-hash")
+
+"new-file.txt" → hash="new-hash"
+  content = store.read("new-hash").data
+  fs.writeFileSync("new-file.txt", content)  ← untracked file restored
+  index.stage("new-file.txt", "new-hash")
+
+index.save()
+
+entries.shift()   ← remove top entry
+fs.writeFileSync(".mygit/stash", JSON.stringify([]))
+```
+
+**Output:** `Applied stash[0]: WIP on feature`
+
+---
+
 ---
 
 # Backend API Dry Runs
