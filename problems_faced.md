@@ -168,3 +168,126 @@ Git stores time as Unix timestamp (seconds since 1970) + timezone offset:
 ```
 1234567890 +0000
 ```
+
+---
+
+## Day 25 — diff.ts (Myers diff algorithm)
+
+### 1. Off-by-one in hunk line numbers
+**Problem:** Unified diff output showed wrong `@@ -X,Y +X,Y @@` line numbers — they were 0-indexed instead of 1-indexed.
+
+**Fix:** Add 1 when computing hunk start lines since diff output is 1-based:
+```typescript
+const aStart = aLine + 1;
+const bStart = bLine + 1;
+```
+
+---
+
+### 2. `mygit add .` re-staging unchanged files
+**Problem:** Every `mygit add .` re-staged every file even if nothing changed, making the index dirty when it shouldn't be.
+
+**Root cause:** The add command hashed the file and staged it without checking if the index already had that hash.
+
+**Fix:** Skip staging if the hash already matches what's in the index:
+```typescript
+if(repo.index.getHash(normalized) === hash) continue;
+```
+
+---
+
+## Day 26 — merge.ts (3-way merge + LCA)
+
+### 1. `mergeText` logic was inverted
+**Problem:** When only one side changed a line, the merge was taking the wrong side. Files that should have merged cleanly were producing conflict markers.
+
+**Root cause:** The condition `baseLine === oursLine` means *we* didn't change it — so we should take *theirs*. The original code was taking ours instead.
+
+**Fix:**
+```typescript
+if(baseLine === oursLine)   result += theirsLine + "\n";  // only theirs changed
+if(baseLine === theirsLine) result += oursLine   + "\n";  // only ours changed
+```
+
+---
+
+### 2. `makeMergeCommit` timestamp had a space
+**Problem:** Merge commits showed garbled author timestamps. Git was rejecting the commit format.
+
+**Root cause:** The timestamp was written as `"+ 0000"` (space before 0000) instead of `"+0000"`.
+
+**Fix:**
+```typescript
+const ts = `${Math.floor(Date.now() / 1000)} +0000`;  // no space
+```
+
+---
+
+### 3. Merge command was calling `mergeText` with tree hashes instead of file content
+**Problem:** The 3-way merge section was passing tree hashes directly to `mergeText` instead of iterating per-file and passing blob content.
+
+**Fix:** Rewrote the 3-way section to iterate `allPaths`, read each blob, and call `mergeText` per file.
+
+---
+
+### 4. Redundant per-file cases in merge loop
+**Problem:** The merge loop had explicit cases for "only ours changed" and "only theirs changed" — but `mergeText` already handles these. The extra branches were dead code.
+
+**Fix:** Kept only the deletion cases and the `ourH === theirH` (both identical) skip. Everything else falls through to a single `mergeText` call.
+
+---
+
+### 5. UTF-16 file showing NUL bytes in merge output
+**Problem:** After merging, a file showed garbled content with NUL bytes (`\0`) everywhere.
+
+**Root cause:** The file was saved by the editor as UTF-16 (with BOM). When read as UTF-8, every character becomes two bytes — the second byte being `\0`. Not a merge bug.
+
+**Fix:** Re-save the file as UTF-8. Real git detects null bytes and refuses to text-merge binary files entirely.
+
+---
+
+## Day 27 — reset.ts
+
+### 1. `HEAD~N` syntax not supported initially
+**Problem:** `mygit reset HEAD~2` threw "commit not found" because the resolver only handled raw hashes.
+
+**Fix:** Added `resolveTarget()` which regex-matches `HEAD~N`, then calls `walkBack()` to traverse N parent links:
+```typescript
+const tildeMatch = target.match(/^HEAD~(\d+)$/i);
+if(tildeMatch) return walkBack(headHash, parseInt(tildeMatch[1]!), repo);
+```
+
+---
+
+### 2. Hard reset leaving extra files on disk
+**Problem:** After `--hard` reset to an older commit, files added in newer commits were still on disk.
+
+**Fix:** Added `cleanDir()` which walks the working tree after `restoreTree` and deletes any file not present in the target commit's tree.
+
+---
+
+## Day 27 — cherrypick.ts
+
+### 1. Cherry-pick applying to files the commit never touched
+**Problem:** Cherry-pick was running `mergeText` on every file in the repo, not just files the cherry-picked commit changed.
+
+**Root cause:** The loop was iterating all paths without checking whether the commit actually modified each file.
+
+**Fix:** Skip any file where `baseH === theirH` — if the cherry-picked commit's parent and the commit itself have the same hash for a file, that file wasn't touched:
+```typescript
+if(baseH === theirH) continue;
+```
+
+---
+
+## Day 27 — stash.ts
+
+### 1. Stash not removing newly added (untracked) files after save
+**Problem:** After `mygit stash save`, newly added files that weren't in HEAD were still on disk.
+
+**Root cause:** `restoreTree` only writes files from HEAD — it doesn't know about files that exist on disk but aren't in HEAD.
+
+**Fix:** After restoring the HEAD tree, explicitly delete any file that was stashed but has no entry in HEAD:
+```typescript
+if(!headFiles.has(filePath)) fs.unlinkSync(fullPath);
+```
