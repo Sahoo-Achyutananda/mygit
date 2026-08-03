@@ -25,7 +25,6 @@ A Git-like version control system built from scratch in TypeScript. A personal s
 | `mygit merge <branch>` | Fast-forward or 3-way merge with conflict markers |
 | `mygit reset` | Soft / mixed / hard reset, supports `HEAD~N` syntax |
 | `mygit cherry-pick <hash>` | Apply a single commit onto the current branch |
-| `mygit stash` | Save and restore dirty working tree state |
 | `mygit push / pull / clone` | Network operations over HTTP via a custom backend |
 | `mygit config` | Set username and email |
 | `mygit login` | Authenticate with the backend |
@@ -38,6 +37,8 @@ A Git-like version control system built from scratch in TypeScript. A personal s
 
 ### Network layer
 A Node/Express backend handles authentication, remote repositories, object transfer (push/pull), and branch refs. `mygit clone` bootstraps a full local repo from the remote.
+
+> The backend exists to demonstrate and understand *how* push, pull, and clone work conceptually — not as a production remote. It transfers objects over plain HTTP/JSON rather than Git's wire protocol. Real Git uses packfiles and delta compression for efficient transfer; those are planned but not yet implemented.
 
 ---
 
@@ -65,9 +66,76 @@ Most "build your own git" tutorials stop at `commit` and `log`. This project goe
 
 ---
 
+## Running locally
+
+The CLI works offline with no setup. The backend is only needed for `push`, `pull`, and `clone`.
+
+### CLI only
+
+```bash
+npm install
+npm run build      # compiles TypeScript → dist/
+npm link           # registers "mygit" as a global command
+```
+
+After `npm link`, use it from any folder:
+```bash
+mygit init
+mygit add .
+mygit commit -m "first commit"
+```
+
+No `npm link`? Use the run script instead:
+```bash
+npm run run -- init
+npm run run -- add .
+npm run run -- commit -m "first commit"
+```
+
+---
+
+### Backend (push / pull / clone)
+
+The backend needs a **PostgreSQL database** and a **JWT secret**.
+
+**1. Create `backend/.env`**
+
+```env
+DATABASE_URL=postgresql://<user>:<password>@localhost:5432/<dbname>
+JWT_SECRET=any-random-string-you-choose
+```
+
+Replace `<user>`, `<password>`, and `<dbname>` with your Postgres credentials.
+
+**2. Install dependencies and run migrations**
+
+```bash
+npm install
+npx prisma migrate deploy --schema=backend/prisma/schema.prisma
+```
+
+**3. Start the backend**
+
+```bash
+npx tsx backend/index.ts
+# → backend running on http://localhost:4000
+```
+
+**4. Configure mygit to point at your local backend**
+
+```bash
+node dist/main.js config --backend http://localhost:4000
+node dist/main.js login     # creates an account / logs in
+```
+
+Now `mygit push`, `mygit pull`, and `mygit clone` will use your local backend.
+
+---
+
 ## What's not implemented
 
-- Packfiles and delta compression (binary pack format)
+- Packfiles and delta compression (binary pack format) — planned
+- Git wire protocol for push/pull (currently uses plain HTTP/JSON) — planned
 - Rebase
 - Worktrees
 - Hooks
